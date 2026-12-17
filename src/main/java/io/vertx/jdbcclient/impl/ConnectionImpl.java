@@ -110,16 +110,32 @@ public class ConnectionImpl implements Connection {
    * a pooling {@code DataSource} invalidating the physical connection) is recycled forever, and
    * every lease of it fails until the process is restarted. Reporting {@code handleClosed()} lets
    * the pool remove the connection, exactly as it does when a socket based connection is closed.
+   *
+   * <p>The removed connection is also closed on the underlying {@code DataSource}: the pool only
+   * removes it from its own list and never calls {@link #close(ConnectionContext, Completable)} on
+   * it, so without this a pooling {@code DataSource} (c3p0, HikariCP, ...) would never get the slot
+   * back and Vert.x would drain it until no connection is available.
    */
   private SQLException reportException(SQLException e) {
     if (!closing && !broken && isFatal(e)) {
       broken = true;
+      closeUnderlyingConnection();
       ConnectionContext h = holder;
       if (h != null) {
         context.runOnContext(v -> h.handleClosed());
       }
     }
     return e;
+  }
+
+  private void closeUnderlyingConnection() {
+    try {
+      if (!conn.isClosed()) {
+        conn.close();
+      }
+    } catch (SQLException ignore) {
+      // Best effort: the connection is already unusable and has been reported to the pool
+    }
   }
 
   private boolean isFatal(SQLException e) {
