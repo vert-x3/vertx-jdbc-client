@@ -130,11 +130,13 @@ public class ConnectionImpl implements Connection {
 
   private void closeUnderlyingConnection() {
     try {
-      if (!conn.isClosed()) {
-        conn.close();
-      }
+      conn.close();
     } catch (SQLException ignore) {
       // Best effort: the connection is already unusable and has been reported to the pool
+    } finally {
+      if (metrics != null) {
+        metrics.close();
+      }
     }
   }
 

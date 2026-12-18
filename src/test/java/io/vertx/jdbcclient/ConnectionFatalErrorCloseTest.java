@@ -37,8 +37,8 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Statement;
-import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -60,7 +60,7 @@ public class ConnectionFatalErrorCloseTest {
     final int maxConnections;
     final AtomicInteger checkedOut = new AtomicInteger();
     final AtomicInteger closed = new AtomicInteger();
-    final List<Connection> realConnections = new ArrayList<>();
+    final List<Connection> realConnections = new CopyOnWriteArrayList<>();
     final String jdbcUrl;
     volatile String failSql;
     volatile String failSqlState;
@@ -234,6 +234,51 @@ public class ConnectionFatalErrorCloseTest {
             awaitRecovery(should, test, 10);
           });
       });
+  }
+
+  @Test
+  public void testPhysicalConnectionClosedUnderneath(TestContext should) {
+    Async test = should.async();
+    client
+      .query("SELECT 1 FROM (VALUES(0))")
+      .execute()
+      .onFailure(should::fail)
+      .onSuccess(rows -> {
+        should.assertEquals(1, dataSource.checkedOut.get());
+        try {
+          dataSource.realConnections.get(0).close();
+        } catch (SQLException e) {
+          should.fail(e);
+        }
+        client
+          .query("SELECT 1 FROM (VALUES(0))")
+          .execute()
+          .onSuccess(r -> should.fail("query on a dead connection should not succeed"))
+          .onFailure(err -> {
+            should.assertEquals(0, dataSource.checkedOut.get(), "connection was not closed on its DataSource");
+            should.assertEquals(1, dataSource.closed.get(), "connection close was not called");
+            awaitRecovery(should, test, 10);
+          });
+      });
+  }
+
+  @Test
+  public void testPoolCloseAfterPhysicalConnectionClosedUnderneath(TestContext should) {
+    client
+      .query("SELECT 1 FROM (VALUES(0))")
+      .execute()
+      .onComplete(should.asyncAssertSuccess(rows -> {
+        should.assertEquals(1, dataSource.checkedOut.get());
+        try {
+          dataSource.realConnections.get(0).close();
+        } catch (SQLException e) {
+          should.fail(e);
+        }
+        client.close().onComplete(should.asyncAssertSuccess(v -> {
+          should.assertEquals(0, dataSource.checkedOut.get(), "connection was not closed on its DataSource");
+          should.assertEquals(1, dataSource.closed.get(), "connection close was not called");
+        }));
+      }));
   }
 
   private void awaitRecovery(TestContext should, Async test, int remainingAttempts) {

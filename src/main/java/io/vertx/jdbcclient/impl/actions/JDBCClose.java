@@ -38,12 +38,10 @@ public class JDBCClose extends AbstractJDBCAction<Void> {
 
   @Override
   public Void execute(Connection conn) throws SQLException {
-    if (!conn.isClosed()) {
-      if (metrics != null) {
-        metrics.end(metric);
-      }
-      conn.close();
+    if (metrics != null) {
+      metrics.end(metric);
     }
+    conn.close();
     return null;
   }
 
